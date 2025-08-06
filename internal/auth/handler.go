@@ -2,16 +2,22 @@ package auth
 
 import (
 	"go-auth/internal/database"
+	"go-auth/internal/response"
 	"go-auth/models"
-	"fmt"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+)
+
+const (
+	ErrUserExists      = "User already exists"
+	ErrUserNotFound    = "User does not exist"
+	ErrInvalidPassword = "Invalid password"
+	ErrTokenFailure    = "Failed to create token"
 )
 
 func SignUp(db *database.Service) gin.HandlerFunc {
@@ -22,13 +28,13 @@ func SignUp(db *database.Service) gin.HandlerFunc {
 		}
 
 		if err := c.ShouldBindJSON(&body); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			response.Respond(c, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
 
 		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+			response.Respond(c, http.StatusInternalServerError, ErrTokenFailure, nil)
 			return
 		}
 
@@ -39,74 +45,67 @@ func SignUp(db *database.Service) gin.HandlerFunc {
 		}
 
 		if err := db.CreateUser(user); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "User already exists"})
+			response.Respond(c, http.StatusConflict, ErrUserExists, nil)
 			return
 		}
 
-		c.JSON(http.StatusCreated, gin.H{"message": "User created successfully"})
+		response.Respond(c, http.StatusCreated, "User created successfully", nil)
 	}
 }
 
 func Login(db *database.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// get the email pass of req body
 		var body struct {
 			Email    string `json:"email" binding:"required,email"`
 			Password string `json:"password" binding:"required,min=6"`
 		}
 
 		if err := c.ShouldBindJSON(&body); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			response.Respond(c, http.StatusBadRequest, err.Error(), nil)
 			return
 		}
 
-		// look up registered user
 		user, err := db.FindUserByEmail(body.Email)
-		if user.ID == 0 || err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "user does not exist"})
+		if err != nil {
+			response.Respond(c, http.StatusInternalServerError, "Something went wrong", nil)
+			return
+		}
+		if user.ID == 0 {
+			response.Respond(c, http.StatusUnauthorized, ErrUserNotFound, nil)
 			return
 		}
 
-		// compare the password with the registered one
 		err = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(body.Password))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid password"})
+			response.Respond(c, http.StatusUnauthorized, ErrInvalidPassword, nil)
 			return
 		}
 
-		// generate jwt token
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 			"sub": user.ID,
 			"exp": time.Now().Add(time.Hour * 24 * 30).Unix(),
 		})
 
 		secret := os.Getenv("HMAC_SECRET")
-		// Sign and get the complete encoded token as a string using the secret
 		tokenString, err := token.SignedString([]byte(secret))
-		fmt.Println("lma2o", tokenString)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to create token"})
+			response.Respond(c, http.StatusBadRequest, ErrTokenFailure, nil)
 			return
 		}
 
-		// send it back
-		// use cookie instead
 		c.SetSameSite(http.SameSiteLaxMode)
-		// TODO: for the 'secure' make it true for prod?
-		isProd := false
-		if os.Getenv("APP_ENV") == "prod" {
-			isProd = true
-		}
-		// send the token in cookie
-		c.SetCookie("Authorization", tokenString, 3600*24*30, "", "", isProd, true)
-		c.JSON(http.StatusOK, gin.H{
-			"token": tokenString,
-		})
+		isProd := os.Getenv("APP_ENV") == "prod"
+		c.SetCookie("Authorization", tokenString, 3600*24*30, "/", "", isProd, true)
+
+		response.Respond(c, http.StatusOK, "Login successful", gin.H{"token": tokenString})
 	}
 }
 
+func Logout(c *gin.Context) {
+	c.SetCookie("Authorization", "", -1, "/", "", false, true)
+	response.Respond(c, http.StatusOK, "Logged out successfully", nil)
+}
+
 func Validate(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"message": "logged in",
-	})
+	response.Respond(c, http.StatusOK, "Logged in", nil)
 }
