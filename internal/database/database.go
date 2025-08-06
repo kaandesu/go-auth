@@ -37,23 +37,41 @@ func New() *Service {
 		log.Fatal("failed to connect database: ", err)
 	}
 
-	s := &Service{db: db}
-
-	return s
+	return &Service{db: db}
 }
 
 func (s *Service) CreateUser(user *models.User) error {
 	return s.db.Create(user).Error
 }
 
-func (s *Service) FindUserById(id string) (*models.User, error) {
-	var user models.User
-	tx := s.db.First(&user, "id = ?", id)
-	return &user, tx.Error
+func (s *Service) FindUserById(id string) (models.User, error) {
+	userPtr := &models.User{}
+	err := s.db.First(userPtr, id).Error
+	return *userPtr, err
 }
 
-func (s *Service) FindUserByEmail(email string) (*models.User, error) {
-	var user models.User
-	tx := s.db.First(&user, "email = ?", email)
-	return &user, tx.Error
+func (s *Service) FindUserByEmail(email string) (models.User, error) {
+	userPtr := &models.User{}
+	err := s.db.First(userPtr, "email = ?", email).Error
+	return *userPtr, err
+}
+
+func (s *Service) GetAllUsers() ([]models.User, error) {
+	var users []models.User
+	err := s.db.Find(&users).Error
+	return users, err
+}
+
+func (s *Service) UpdateUser(user models.User) (models.User, error) {
+	if err := s.db.First(&user, user.ID).Error; err != nil {
+		return user, err
+	}
+	return user, s.db.Model(&user).Updates(&user).Error
+}
+
+func (s *Service) DeleteUser(user models.User) (models.User, error) {
+	if err := s.db.First(&user, user.ID).Error; err != nil {
+		return user, err
+	}
+	return user, s.db.Delete(&user).Error
 }
