@@ -16,7 +16,7 @@ func (s *Server) HelloWorldHandler(c *gin.Context) {
 
 func (s *Server) setupMiddlewares() {
 	s.router.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173"},
+		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE"},
 		AllowHeaders:     []string{"Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -32,10 +32,11 @@ func (s *Server) registerRoutes() {
 	{
 		authGroup.POST("/signup", auth.SignUp(s.db))
 		authGroup.POST("/login", auth.Login(s.db))
+		authGroup.POST("/logout", auth.Logout)
 	}
 
 	s.router.GET("/validate",
-		auth.RequireAuth(s.db),
+		auth.AuthenticateUser(s.db),
 		func(c *gin.Context) {
 			u, _ := c.Get("user")
 			c.JSON(http.StatusOK, gin.H{
@@ -45,7 +46,7 @@ func (s *Server) registerRoutes() {
 	)
 
 	s.router.GET("/buckets",
-		auth.RequireAuth(s.db),
+		auth.AuthenticateUser(s.db),
 		func(c *gin.Context) {
 			s.bucket.ListObjects()
 			buckets, err := s.bucket.ListBuckets()
