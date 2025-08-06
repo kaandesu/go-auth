@@ -5,11 +5,8 @@ import (
 	"go-auth/internal/response"
 	"go-auth/models"
 	"net/http"
-	"os"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -71,7 +68,7 @@ func Login(db *database.Service) gin.HandlerFunc {
 			return
 		}
 		if user.ID == 0 {
-			response.Respond(c, http.StatusUnauthorized, ErrUserNotFound, nil)
+			response.Respond(c, http.StatusNotFound, ErrUserNotFound, nil)
 			return
 		}
 
@@ -81,23 +78,60 @@ func Login(db *database.Service) gin.HandlerFunc {
 			return
 		}
 
-		token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-			"sub": user.ID,
-			"exp": time.Now().Add(time.Hour * 24 * 30).Unix(),
-		})
-
-		secret := os.Getenv("HMAC_SECRET")
-		tokenString, err := token.SignedString([]byte(secret))
+		accessToken, err := GenerateAccessTokenString(user)
 		if err != nil {
 			response.Respond(c, http.StatusBadRequest, ErrTokenFailure, nil)
 			return
 		}
 
-		c.SetSameSite(http.SameSiteLaxMode)
-		isProd := os.Getenv("APP_ENV") == "prod"
-		c.SetCookie("Authorization", tokenString, 3600*24*30, "/", "", isProd, true)
+		refreshToken, err := GenerateAccessTokenString(user)
+		if err != nil {
+			response.Respond(c, http.StatusBadRequest, ErrTokenFailure, nil)
+			return
+		}
 
-		response.Respond(c, http.StatusOK, "Login successful", gin.H{"token": tokenString})
+		response.Respond(c, http.StatusOK, "Login successful",
+			gin.H{
+				"access_token":  accessToken,
+				"refresh_token": refreshToken,
+				"expires_in":    900, // 15mins
+			})
+	}
+}
+
+func RefreshAccessToken(db *database.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body struct {
+			RefreshToken string `json:"refresh_token" binding:"required"`
+		}
+
+		if err := c.ShouldBindJSON(&body); err != nil {
+			response.Respond(c, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+
+		claims, err := ParseToken(body.RefreshToken)
+		if err != nil {
+			response.Respond(c, http.StatusUnauthorized, err.Error(), nil)
+			return
+		}
+
+		userId := claims.Subject
+		user, err := db.FindUserById(userId)
+		if err != nil {
+			response.Respond(c, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+
+		accessToken, err := GenerateAccessTokenString(user)
+		if err != nil {
+			response.Respond(c, http.StatusInternalServerError, ErrTokenFailure, nil)
+		}
+		response.Respond(c, http.StatusOK, "Token Refreshed",
+			gin.H{
+				"access_token": accessToken,
+				"expires_in":   900,
+			})
 	}
 }
 

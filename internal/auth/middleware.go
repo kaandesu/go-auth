@@ -3,18 +3,16 @@ package auth
 import (
 	"go-auth/internal/database"
 	"go-auth/internal/response"
-	"fmt"
 	"net/http"
-	"os"
-	"time"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 )
 
-type AuthClaims struct {
-	jwt.RegisteredClaims
-}
+const (
+	ErrAuthHeaderMissing = "Authorization header missing"
+)
 
 func abort(c *gin.Context, msg string) {
 	response.Respond(c, http.StatusUnauthorized, msg, nil)
@@ -23,39 +21,31 @@ func abort(c *gin.Context, msg string) {
 
 func AuthenticateUser(db *database.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		tokenString, err := c.Cookie("Authorization")
+		const prefix = "Bearer "
+
+		authHeader := c.GetHeader("Authorization")
+		if authHeader == "" || !strings.HasPrefix(authHeader, prefix) {
+			abort(c, ErrAuthHeaderMissing)
+			return
+		}
+
+		tokenString := strings.TrimSpace(strings.TrimPrefix(authHeader, prefix))
+
+		if tokenString == "" {
+			abort(c, jwt.ErrTokenUnverifiable.Error())
+			return
+		}
+
+		claims, err := ParseToken(tokenString)
 		if err != nil {
-			abort(c, "Authorization cookie missing")
-			return
-		}
-
-		claims := &AuthClaims{}
-
-		token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (any, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-			}
-			return []byte(os.Getenv("HMAC_SECRET")), nil
-		})
-
-		if err != nil || !token.Valid {
-			abort(c, "Invalid token: "+err.Error())
-			return
-		}
-
-		if claims.ExpiresAt == nil || claims.ExpiresAt.Time.Before(time.Now()) {
-			abort(c, "Token expired")
-			return
-		}
-
-		if claims.Subject == "" {
-			abort(c, "Missing sub claim")
+			abort(c, err.Error())
 			return
 		}
 
 		user, err := db.FindUserById(claims.Subject)
 		if err != nil || user.ID == 0 {
-			abort(c, "User not found")
+			response.Respond(c, http.StatusNotFound, ErrUserNotFound, nil)
+			c.Abort()
 			return
 		}
 
