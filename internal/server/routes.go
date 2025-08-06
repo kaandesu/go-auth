@@ -33,6 +33,7 @@ func (s *Server) registerRoutes() {
 		authGroup.POST("/signup", auth.SignUp(s.db))
 		authGroup.POST("/login", auth.Login(s.db))
 		authGroup.POST("/logout", auth.Logout)
+		authGroup.POST("/refresh", auth.RefreshAccessToken(s.db))
 	}
 
 	s.router.GET("/validate",
